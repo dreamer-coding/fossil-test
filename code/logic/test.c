@@ -1362,13 +1362,107 @@ int32_t fossil_maip_end(fossil_maip_engine_t *engine)
 
 // -- Assume --
 
-// --- AI Result Struct ---
+#define FOSSIL_MAIP_MAX_CAUSES       16
+#define FOSSIL_MAIP_MAX_EVIDENCE     32
+#define FOSSIL_MAIP_MAX_RECOMMENDATIONS 8
+
+typedef enum
+{
+    MAIP_ROOT_UNKNOWN = 0,
+    MAIP_ROOT_LOGIC,
+    MAIP_ROOT_TIMEOUT,
+    MAIP_ROOT_MEMORY,
+    MAIP_ROOT_IO,
+    MAIP_ROOT_COVERAGE,
+    MAIP_ROOT_RANGE,
+    MAIP_ROOT_FLOAT,
+    MAIP_ROOT_STRING,
+    MAIP_ROOT_SOAP_TEXT,
+
+    // Expanded SI diagnostic domains
+    MAIP_ROOT_CONCURRENCY,
+    MAIP_ROOT_CONFIGURATION,
+    MAIP_ROOT_DEPENDENCY,
+    MAIP_ROOT_SECURITY,
+    MAIP_ROOT_PROTOCOL,
+    MAIP_ROOT_RESOURCE,
+    MAIP_ROOT_STATE,
+    MAIP_ROOT_BUILD,
+    MAIP_ROOT_ENVIRONMENT,
+    MAIP_ROOT_PERFORMANCE,
+    MAIP_ROOT_DATA_INTEGRITY,
+    MAIP_ROOT_COUNT
+} maip_root_cause_t;
+
+typedef enum
+{
+    MAIP_SEVERITY_INFO = 0,
+    MAIP_SEVERITY_LOW,
+    MAIP_SEVERITY_MODERATE,
+    MAIP_SEVERITY_HIGH,
+    MAIP_SEVERITY_CRITICAL
+} maip_severity_t;
+
+typedef enum
+{
+    MAIP_CONFIDENCE_NONE = 0,
+    MAIP_CONFIDENCE_LOW,
+    MAIP_CONFIDENCE_MEDIUM,
+    MAIP_CONFIDENCE_HIGH,
+    MAIP_CONFIDENCE_CONFIRMED
+} maip_confidence_t;
+
 typedef struct
 {
-    char *message;
+    maip_root_cause_t category;
+
+    uint8_t confidence;
+    uint8_t severity;
+
+    uint32_t evidence_mask;
+
+    bool primary;
+} maip_cause_t;
+
+typedef struct
+{
+    const char *description;
+    uint32_t evidence_id;
+
+    maip_root_cause_t category;
+
+    uint8_t confidence;
+    bool verified;
+} maip_evidence_t;
+
+typedef struct
+{
+    const char *message;
+
     uint8_t hash[FOSSIL_MAIP_HASH_SIZE];
+
     uint64_t timestamp;
-    int root_cause_code; // 0: unknown, 1: logic, 2: timeout, 3: memory, 4: io, 5: coverage, 6: range, 7: float, 8: string, 9: soap/text
+
+    // Primary diagnosis
+    maip_root_cause_t root_cause_code;
+
+    // Multiple diagnoses
+    uint32_t root_cause_mask;
+
+    maip_cause_t causes[FOSSIL_MAIP_MAX_CAUSES];
+    size_t cause_count;
+
+    // Diagnostic evidence
+    maip_evidence_t evidence[FOSSIL_MAIP_MAX_EVIDENCE];
+    size_t evidence_count;
+
+    // Overall assessment
+    uint8_t confidence;
+    maip_severity_t severity;
+
+    bool requires_investigation;
+    bool confirmed;
+
 } maip_assert_ti_result;
 
 extern uint64_t get_maip_time_microseconds(void); // from common utilities
@@ -1380,121 +1474,42 @@ static int maip_test_detect_root_cause(const char *message)
     if (!message)
         return 0;
 
-    // --- Advanced: Multiple root cause detection as bitmask ---
-    int root_cause = 0;
-    if (!message)
-        return 0;
+    uint32_t causes = 0;
+#define MAIP_HAS_ANY(...) (0)
+    /* Each match contributes an enum-indexed bit; multiple domains are retained. */
+#define MAIP_MATCHES(category, ...) \
+    do { \
+        const char *const terms[] = { __VA_ARGS__ }; \
+        for (size_t term_i = 0; term_i < sizeof(terms) / sizeof(terms[0]); ++term_i) \
+            if (strstr(message, terms[term_i])) { causes |= (UINT32_C(1) << (category)); break; } \
+    } while (0)
 
-    // Context-aware logic error
-    if (strstr(message, ".c:") || strstr(message, ".cpp:") ||
-        strstr(message, ".m:") || strstr(message, ".mm:") ||
-        strstr(message, " in ") || strstr(message, " at ") ||
-        strstr(message, "function ") || strstr(message, "func="))
-    {
-        root_cause |= (1 << 1); // logic
-    }
+    MAIP_MATCHES(MAIP_ROOT_LOGIC, "Expected", "to be", "fail", "logic", "assert", "incorrect result", "unexpected value", "condition failed", "mismatch", ".c:", ".cpp:", "function ");
+    MAIP_MATCHES(MAIP_ROOT_TIMEOUT, "timeout", "timed out", "exceeded time limit", "hang detected", "deadline exceeded");
+    MAIP_MATCHES(MAIP_ROOT_MEMORY, "null pointer", "NULL pointer", "cnull", "dangling pointer", "invalid pointer", "memory leak", "buffer overflow", "buffer underflow", "out of bounds", "zeroed memory", "uninitialized memory", "double free", "use-after-free");
+    MAIP_MATCHES(MAIP_ROOT_IO, "file not found", "I/O error", "io error", "read error", "write error", "permission denied", "disk full", "cannot open file", "network unreachable");
+    MAIP_MATCHES(MAIP_ROOT_COVERAGE, "empty", "skipped", "not implemented", "unreachable code", "not covered", "todo", "no tests");
+    MAIP_MATCHES(MAIP_ROOT_RANGE, "out of range", "not within range", "within range", "overflow", "underflow", "index out of bounds", "exceeds maximum", "below minimum");
+    MAIP_MATCHES(MAIP_ROOT_FLOAT, "float", "double", "NaN", "nan", "infinity", "infinite", "tolerance", "precision error", "loss of significance", "rounding error");
+    MAIP_MATCHES(MAIP_ROOT_STRING, "string", "C string", "strlen", "cstr", "starts with", "ends with", "contains", "not contain", "substring");
+    MAIP_MATCHES(MAIP_ROOT_SOAP_TEXT, "soap", "text", "tone", "rot-brain", "sentiment", "language model");
+    MAIP_MATCHES(MAIP_ROOT_CONCURRENCY, "race condition", "data race", "deadlock", "mutex", "thread", "concurrent", "atomicity");
+    MAIP_MATCHES(MAIP_ROOT_CONFIGURATION, "configuration", "config file", "invalid option", "missing setting", "environment variable");
+    MAIP_MATCHES(MAIP_ROOT_DEPENDENCY, "dependency", "version conflict", "missing package", "unresolved symbol", "linker error");
+    MAIP_MATCHES(MAIP_ROOT_SECURITY, "unauthorized", "authentication", "authorization", "permission denied", "security", "injection", "certificate verification");
+    MAIP_MATCHES(MAIP_ROOT_PROTOCOL, "protocol", "malformed request", "invalid response", "handshake", "unexpected status code");
+    MAIP_MATCHES(MAIP_ROOT_RESOURCE, "resource exhausted", "too many open files", "out of memory", "allocation failed", "disk full", "file descriptor");
+    MAIP_MATCHES(MAIP_ROOT_STATE, "invalid state", "illegal state", "state transition", "stale state", "not initialized");
+    MAIP_MATCHES(MAIP_ROOT_BUILD, "build failed", "compile error", "compilation failed", "undefined reference", "make error");
+    MAIP_MATCHES(MAIP_ROOT_ENVIRONMENT, "unsupported platform", "platform mismatch", "locale", "timezone", "working directory");
+    MAIP_MATCHES(MAIP_ROOT_PERFORMANCE, "performance", "too slow", "latency", "throughput", "bottleneck");
+    MAIP_MATCHES(MAIP_ROOT_DATA_INTEGRITY, "data corruption", "checksum mismatch", "integrity check", "corrupt data", "unexpected mutation");
 
-    // Memory errors
-    if (strstr(message, "null pointer") || strstr(message, "NULL pointer") ||
-        strstr(message, "cnull") || strstr(message, "not cnull") ||
-        strstr(message, "dangling pointer") || strstr(message, "invalid pointer") ||
-        strstr(message, "memory leak") || strstr(message, "buffer overflow") ||
-        strstr(message, "buffer underflow") || strstr(message, "out of bounds") ||
-        strstr(message, "valid memory") || strstr(message, "not valid memory") ||
-        strstr(message, "zeroed memory") || strstr(message, "not zeroed") ||
-        strstr(message, "uninitialized memory") || strstr(message, "double free"))
-    {
-        root_cause |= (1 << 3); // memory
-    }
-
-    // Timeout
-    if (strstr(message, "timeout") || strstr(message, "timed out") ||
-        strstr(message, "exceeded time limit") || strstr(message, "hang detected"))
-    {
-        root_cause |= (1 << 2); // timeout
-    }
-
-    // I/O errors
-    if (strstr(message, "file not found") || strstr(message, "I/O error") ||
-        strstr(message, "io error") || strstr(message, "read error") ||
-        strstr(message, "write error") || strstr(message, "permission denied") ||
-        strstr(message, "disk full") || strstr(message, "cannot open file"))
-    {
-        root_cause |= (1 << 4); // io
-    }
-
-    // Range errors
-    if (strstr(message, "out of range") || strstr(message, "not within range") ||
-        strstr(message, "within range") || strstr(message, "overflow") ||
-        strstr(message, "underflow") || strstr(message, "index out of bounds") ||
-        strstr(message, "exceeds maximum") || strstr(message, "below minimum"))
-    {
-        root_cause |= (1 << 6); // range
-    }
-
-    // Floating-point errors
-    if (strstr(message, "float") || strstr(message, "double") ||
-        strstr(message, "NaN") || strstr(message, "nan") ||
-        strstr(message, "infinity") || strstr(message, "infinite") ||
-        strstr(message, "tolerance") || strstr(message, "precision error") ||
-        strstr(message, "loss of significance") || strstr(message, "rounding error"))
-    {
-        root_cause |= (1 << 7); // float
-    }
-
-    // String/buffer errors
-    if (strstr(message, "string") || strstr(message, "C string") ||
-        strstr(message, "strlen") || strstr(message, "cstr") ||
-        strstr(message, "starts with") || strstr(message, "ends with") ||
-        strstr(message, "contains") || strstr(message, "not contain") ||
-        strstr(message, "length of") || strstr(message, "substring") ||
-        strstr(message, "buffer overflow") || strstr(message, "buffer underflow"))
-    {
-        root_cause |= (1 << 8); // string
-    }
-
-    // SOAP/text errors
-    if (strstr(message, "soap") || strstr(message, "text") ||
-        strstr(message, "tone") || strstr(message, "rot-brain") ||
-        strstr(message, "sentiment") || strstr(message, "language model"))
-    {
-        root_cause |= (1 << 9); // soap/text
-    }
-
-    // Coverage/empty/skipped/not implemented
-    if (strstr(message, "empty") || strstr(message, "skipped") ||
-        strstr(message, "not implemented") || strstr(message, "unreachable code") ||
-        strstr(message, "not covered") || strstr(message, "todo"))
-    {
-        root_cause |= (1 << 5); // coverage
-    }
-
-    // Logic errors (default for assumption failures)
-    if (strstr(message, "Expected") || strstr(message, "not be") ||
-        strstr(message, "to be") || strstr(message, "fail") ||
-        strstr(message, "logic") || strstr(message, "assert") ||
-        strstr(message, "incorrect result") || strstr(message, "unexpected value") ||
-        strstr(message, "condition failed") || strstr(message, "mismatch"))
-    {
-        root_cause |= (1 << 1); // logic
-    }
-
-    // If only one bit set, return its code, otherwise return bitmask value
-    int count = 0, last = 0;
-    for (int i = 1; i <= 9; ++i)
-    {
-        if (root_cause & (1 << i))
-        {
-            count++;
-            last = i;
-        }
-    }
-    if (count == 1)
-        return last;
-    if (count > 1)
-        return root_cause;
-
-    return 0; // unknown
+    if (!causes)
+        causes = UINT32_C(1) << MAIP_ROOT_UNKNOWN;
+#undef MAIP_MATCHES
+#undef MAIP_HAS_ANY
+    return (int)causes;
 }
 
 char *maip_test_assert_messagef(const char *message, ...)
@@ -1529,142 +1544,27 @@ char *maip_test_assert_messagef(const char *message, ...)
 
 void maip_test_assert_internal_output(const char *message, const char *file, int line, const char *func, int anomaly_count, int root_cause_code)
 {
-    // Advanced root cause analysis and suggestion hints
-
-    // --- Advanced root cause detection ---
-    // If root_cause_code is a bitmask (multiple bits set), handle all detected causes
+    // Render all matched SI diagnostic domains from the enum-indexed bitmask.
+    static const char *const cause_names[MAIP_ROOT_COUNT] = {
+        "Unknown", "Logic error", "Timeout", "Memory error", "I/O error",
+        "Coverage/Empty", "Range error", "Floating-point", "String/buffer",
+        "Text/SOAP", "Concurrency", "Configuration", "Dependency", "Security",
+        "Protocol", "Resource", "State", "Build", "Environment", "Performance",
+        "Data integrity"
+    };
     char root_cause_buf[128] = {0};
-    int root_cause_mask = root_cause_code;
-    if (root_cause_mask > 9)
-    { // bitmask, not single code
-        int first = 1;
-        if (root_cause_mask & (1 << 3))
-        {
-            strcat(root_cause_buf, first ? "Memory error" : ", Memory error");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 2))
-        {
-            strcat(root_cause_buf, first ? "Timeout" : ", Timeout");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 4))
-        {
-            strcat(root_cause_buf, first ? "I/O error" : ", I/O error");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 6))
-        {
-            strcat(root_cause_buf, first ? "Range error" : ", Range error");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 7))
-        {
-            strcat(root_cause_buf, first ? "Floating-point" : ", Floating-point");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 8))
-        {
-            strcat(root_cause_buf, first ? "String/buffer" : ", String/buffer");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 9))
-        {
-            strcat(root_cause_buf, first ? "Text/SOAP" : ", Text/SOAP");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 5))
-        {
-            strcat(root_cause_buf, first ? "Coverage/Empty" : ", Coverage/Empty");
-            first = 0;
-        }
-        if (root_cause_mask & (1 << 1))
-        {
-            strcat(root_cause_buf, first ? "Logic error" : ", Logic error");
-            first = 0;
-        }
-    }
-
-    if ((root_cause_code == 0 || root_cause_mask > 9) && message)
+    uint32_t root_cause_mask = (uint32_t)root_cause_code;
+    size_t root_cause_len = 0;
+    for (size_t cause_i = 1; cause_i < MAIP_ROOT_COUNT; ++cause_i)
     {
-        // Context-aware: check for file/func/line context in message
-        if (file && func && strstr(message, file) && strstr(message, func))
+        if (root_cause_mask & (UINT32_C(1) << cause_i))
         {
-            root_cause_code = 1; // logic (context matches source location)
-        }
-        // Boolean assumption patterns
-        else if (strstr(message, "Expected") && strstr(message, "to be true"))
-        {
-            root_cause_code = 1; // logic
-        }
-        else if (strstr(message, "Expected") && strstr(message, "to be false"))
-        {
-            root_cause_code = 1; // logic
-        }
-        else if (strstr(message, "to not be true") || strstr(message, "to not be false"))
-        {
-            root_cause_code = 1; // logic
-        }
-        // Floating point assumption patterns
-        else if (strstr(message, "within tolerance") || strstr(message, "to be equal") || strstr(message, "to not be equal"))
-        {
-            if (strstr(message, "value %f") || strstr(message, "value %lf"))
-            {
-                root_cause_code = 7; // float
-            }
-        }
-        else if (strstr(message, "to be less than") || strstr(message, "to be more than") ||
-                 strstr(message, "to be less than or equal to") || strstr(message, "to be more than or equal to") ||
-                 strstr(message, "to not be less than") || strstr(message, "to not be more than") ||
-                 strstr(message, "to not be less than or equal to") || strstr(message, "to not be more than or equal to"))
-        {
-            if (strstr(message, "value %f") || strstr(message, "value %lf"))
-            {
-                root_cause_code = 7; // float
-            }
-        }
-        else if (strstr(message, "to be NaN") || strstr(message, "to be infinity"))
-        {
-            root_cause_code = 7; // float
-        }
-        // Numeric/range assumption patterns
-        else if (strstr(message, "is not within range") || strstr(message, "is within range"))
-        {
-            root_cause_code = 6; // range
-        }
-        // Memory assumption patterns
-        else if (strstr(message, "to be zeroed") || strstr(message, "to not be zeroed") ||
-                 strstr(message, "to be equal") || strstr(message, "to not be equal") ||
-                 strstr(message, "to be more than") || strstr(message, "to be less than") ||
-                 strstr(message, "to be more than or equal to") || strstr(message, "to be less than or equal to") ||
-                 strstr(message, "to not be more than") || strstr(message, "to not be less than") ||
-                 strstr(message, "to not be more than or equal to") || strstr(message, "to not be less than or equal to") ||
-                 strstr(message, "to be valid") || strstr(message, "to not be valid"))
-        {
-            if (strstr(message, "memory") || strstr(message, "pointer"))
-            {
-                root_cause_code = 3; // memory
-            }
-        }
-        // Null pointer assumption patterns
-        else if (strstr(message, "to be cnull") || strstr(message, "to not be cnull"))
-        {
-            root_cause_code = 3; // memory (null pointer)
-        }
-        // String assumption patterns
-        else if (strstr(message, "C string") || strstr(message, "cstr") ||
-                 strstr(message, "to be equal") || strstr(message, "to not be equal") ||
-                 strstr(message, "length of") || strstr(message, "to start with prefix") ||
-                 strstr(message, "to end with suffix") || strstr(message, "to contain substring") ||
-                 strstr(message, "to not contain substring") || strstr(message, "to contain") ||
-                 strstr(message, "to not contain") || strstr(message, "occurrences of substring"))
-        {
-            root_cause_code = 8; // string
-        }
-        // SOAP/text assumption patterns
-        else if (strstr(message, "rot-brain") || strstr(message, "tone of text"))
-        {
-            root_cause_code = 9; // soap/text
+            int written = snprintf(root_cause_buf + root_cause_len,
+                                   sizeof(root_cause_buf) - root_cause_len,
+                                   "%s%s", root_cause_len ? ", " : "", cause_names[cause_i]);
+            if (written < 0 || (size_t)written >= sizeof(root_cause_buf) - root_cause_len)
+                break;
+            root_cause_len += (size_t)written;
         }
     }
 
@@ -1817,47 +1717,7 @@ void maip_test_assert_internal_output(const char *message, const char *file, int
         }
     }
 
-    const char *root_cause_str = NULL;
-    if (root_cause_mask > 9 && root_cause_buf[0])
-    {
-        root_cause_str = root_cause_buf;
-    }
-    else
-    {
-        switch (root_cause_code)
-        {
-        case 1:
-            root_cause_str = "Logic error";
-            break;
-        case 2:
-            root_cause_str = "Timeout";
-            break;
-        case 3:
-            root_cause_str = "Memory error";
-            break;
-        case 4:
-            root_cause_str = "I/O error";
-            break;
-        case 5:
-            root_cause_str = "Coverage/Empty";
-            break;
-        case 6:
-            root_cause_str = "Range error";
-            break;
-        case 7:
-            root_cause_str = "Floating-point";
-            break;
-        case 8:
-            root_cause_str = "String/buffer";
-            break;
-        case 9:
-            root_cause_str = "Text/SOAP";
-            break;
-        default:
-            root_cause_str = NULL;
-            break;
-        }
-    }
+    const char *root_cause_str = root_cause_buf[0] ? root_cause_buf : NULL;
 
     maip_io_printf("{bright_black}[{cyan}::{bright_black}] {cyan,bold}Assertion failed:{reset} {red}%s{reset} {orange}(%s:%d in %s){reset}\n",
                    message, file, line, func);
