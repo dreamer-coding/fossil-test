@@ -1249,13 +1249,13 @@ void fossil_maip_summary_timestamp(const fossil_maip_engine_t *engine)
     double avg_test_us = avg_test_ns / 1e3;
     double avg_test_ms = avg_test_ns / 1e6;
 
-    maip_io_printf("{bright_black}[{cyan}___________________________________________________________________________________{bright_black}]\n");
+    maip_io_draw_horizontal_line(85, '_');
     maip_io_printf("{bright_black}[{cyan}::{bright_black}] {bright_black,bold}Runtime insight   :{white} %s{reset}\n", fossil_maip_elapsed_timer_ai_message(total_elapsed_ns));
     maip_io_printf("{bright_black}[{cyan}::{bright_black}] {bright_black,bold}Average per Suite :{white} %12.2f ns {bright_black}({cyan}%8.2f us{bright_black} | {cyan}%8.3f ms{bright_black}){reset}\n",
                    avg_suite_ns, avg_suite_us, avg_suite_ms);
     maip_io_printf("{bright_black}[{cyan}::{bright_black}] {bright_black,bold}Average per Test  :{white} %12.2f ns {bright_black}({cyan}%8.2f us{bright_black} | {cyan}%8.3f ms{bright_black}){reset}\n",
                    avg_test_ns, avg_test_us, avg_test_ms);
-    maip_io_printf("{bright_black}[{cyan}___________________________________________________________________________________{bright_black}]\n");
+    maip_io_draw_horizontal_line(85, '_');
 }
 
 void fossil_maip_summary_scoreboard(const fossil_maip_engine_t *engine)
@@ -1305,10 +1305,10 @@ void fossil_maip_summary_heading(void)
     const char *endian_str = endianness_info.is_little_endian ? "Little-endian" : "Big-endian";
     const char *endian_color = endianness_info.is_little_endian ? "{cyan}" : "{red}";
 
-    maip_io_printf("{bright_black,bold}[{cyan}___________________________________________________________________________________{bright_black}]\n");
+    maip_io_draw_horizontal_line(85, '_');
     maip_io_printf("{bright_black,bold}[{cyan}::{bright_black}] Test Summary [{cyan}::{bright_black}] OS {cyan}%s{bright_black}, Endianness: %s%s{bright_black}, Architecture: {cyan}%s{reset}\n",
                    system_info.os_name, endian_color, endian_str, arch_info.architecture);
-    maip_io_printf("{bright_black,bold}[{cyan}___________________________________________________________________________________{bright_black}]\n");
+    maip_io_draw_horizontal_line(85, '_');
 }
 
 void fossil_maip_ai_feedback(const fossil_maip_engine_t *engine)
@@ -1333,6 +1333,7 @@ void fossil_maip_summary(const fossil_maip_engine_t *engine)
 
     // AI-Generated Feedback
     fossil_maip_ai_feedback(engine);
+    maip_io_flush();
 }
 
 // --- End / Cleanup ---
