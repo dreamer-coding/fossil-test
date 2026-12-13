@@ -950,107 +950,6 @@ fossil_maip_pallet_t fossil_maip_pallet_create(int argc, char **argv)
 // Host information
 // *****************************************************************************
 
-static void maip_copy_string(char *dst, size_t dst_size, const char *src)
-{
-    if (!dst || dst_size == 0)
-        return;
-
-    if (!src)
-        src = "Unknown";
-
-    size_t i = 0;
-    while (i + 1 < dst_size && src[i])
-    {
-        dst[i] = src[i];
-        i++;
-    }
-    dst[i] = '\0';
-}
-
-static void maip_append_string(char *dst, size_t dst_size, const char *src)
-{
-    if (!dst || dst_size == 0 || !src)
-        return;
-
-    size_t length = 0;
-    while (length < dst_size && dst[length])
-        length++;
-    if (length == dst_size)
-        return;
-
-    size_t i = 0;
-    while (length + 1 < dst_size && src[i])
-        dst[length++] = src[i++];
-    dst[length] = '\0';
-}
-
-#if !defined(_WIN32) && !defined(__APPLE__)
-static void maip_get_linux_platform(char *platform, size_t platform_size)
-{
-    FILE *fp = fopen("/etc/os-release", "r");
-    if (!fp)
-        fp = fopen("/usr/lib/os-release", "r");
-
-    char pretty_name[256] = "";
-    char name[128] = "";
-    char distro_id[128] = "";
-    char version_id[128] = "";
-
-    if (fp)
-    {
-        char line[512];
-        while (fgets(line, sizeof(line), fp))
-        {
-            char *value = strchr(line, '=');
-            if (!value)
-                continue;
-            *value++ = '\0';
-            size_t length = strlen(value);
-            while (length > 0 && (value[length - 1] == '\n' || value[length - 1] == '\r'))
-                value[--length] = '\0';
-
-            if (length >= 2 && ((value[0] == '"' && value[length - 1] == '"') ||
-                                (value[0] == '\'' && value[length - 1] == '\'')))
-            {
-                value[length - 1] = '\0';
-                value++;
-            }
-
-            if (strcmp(line, "PRETTY_NAME") == 0)
-                maip_copy_string(pretty_name, sizeof(pretty_name), value);
-            else if (strcmp(line, "NAME") == 0)
-                maip_copy_string(name, sizeof(name), value);
-            else if (strcmp(line, "ID") == 0)
-                maip_copy_string(distro_id, sizeof(distro_id), value);
-            else if (strcmp(line, "VERSION_ID") == 0)
-                maip_copy_string(version_id, sizeof(version_id), value);
-        }
-        fclose(fp);
-    }
-
-    if (pretty_name[0])
-        maip_copy_string(platform, platform_size, pretty_name);
-    else if (name[0] && version_id[0])
-    {
-        maip_copy_string(platform, platform_size, name);
-        maip_append_string(platform, platform_size, " ");
-        maip_append_string(platform, platform_size, version_id);
-    }
-    else if (name[0])
-        maip_copy_string(platform, platform_size, name);
-    else if (distro_id[0] && version_id[0])
-    {
-        maip_copy_string(platform, platform_size, distro_id);
-        maip_append_string(platform, platform_size, " ");
-        maip_append_string(platform, platform_size, version_id);
-    }
-    else if (distro_id[0])
-        maip_copy_string(platform, platform_size, distro_id);
-    else
-        maip_copy_string(platform, platform_size, "Linux");
-}
-#endif
-
 int maip_sys_hostinfo_get_system(maip_sys_hostinfo_system_t *info)
 {
     if (!info)
@@ -1060,80 +959,124 @@ int maip_sys_hostinfo_get_system(maip_sys_hostinfo_system_t *info)
     osvi.dwOSVersionInfoSize = sizeof(OSVERSIONINFO);
     if (!GetVersionEx(&osvi))
         return -1;
-    maip_copy_string(info->os_name, sizeof(info->os_name), "Windows");
+    snprintf(info->os_name, sizeof(info->os_name), "Windows");
     snprintf(info->os_version, sizeof(info->os_version), "%lu.%lu", osvi.dwMajorVersion, osvi.dwMinorVersion);
     snprintf(info->kernel_version, sizeof(info->kernel_version), "%lu", osvi.dwBuildNumber);
 
     DWORD size = sizeof(info->hostname);
-    if (!GetComputerNameA(info->hostname, &size))
-        maip_copy_string(info->hostname, sizeof(info->hostname), "Unknown");
-    else
-        info->hostname[sizeof(info->hostname) - 1] = '\0';
+    GetComputerNameA(info->hostname, &size);
 
     size = sizeof(info->username);
-    if (!GetUserNameA(info->username, &size))
-        maip_copy_string(info->username, sizeof(info->username), "Unknown");
-    else
-        info->username[sizeof(info->username) - 1] = '\0';
+    GetUserNameA(info->username, &size);
 
+    // Domain name
     size = sizeof(info->domain_name);
     if (!GetEnvironmentVariableA("USERDOMAIN", info->domain_name, size))
-        maip_copy_string(info->domain_name, sizeof(info->domain_name), "Unknown");
-    else
+    {
+        strncpy(info->domain_name, "Unknown", sizeof(info->domain_name) - 1);
         info->domain_name[sizeof(info->domain_name) - 1] = '\0';
+    }
 
     SYSTEM_INFO sysinfo;
     GetSystemInfo(&sysinfo);
     snprintf(info->machine_type, sizeof(info->machine_type), "%u", sysinfo.wProcessorArchitecture);
-#ifdef _WIN64
-    maip_copy_string(info->platform, sizeof(info->platform), "Windows x64");
-#else
-    maip_copy_string(info->platform, sizeof(info->platform), "Windows x86");
-#endif
+    snprintf(info->platform, sizeof(info->platform), "Windows");
 
 #elif defined(__APPLE__)
     struct utsname sysinfo;
     if (uname(&sysinfo) != 0)
         return -1;
-    maip_copy_string(info->os_name, sizeof(info->os_name), sysinfo.sysname);
-    maip_copy_string(info->os_version, sizeof(info->os_version), sysinfo.version);
-    maip_copy_string(info->kernel_version, sizeof(info->kernel_version), sysinfo.release);
+    strncpy(info->os_name, sysinfo.sysname, sizeof(info->os_name) - 1);
+    info->os_name[sizeof(info->os_name) - 1] = '\0';
+    strncpy(info->os_version, sysinfo.version, sizeof(info->os_version) - 1);
+    info->os_version[sizeof(info->os_version) - 1] = '\0';
+    strncpy(info->kernel_version, sysinfo.release, sizeof(info->kernel_version) - 1);
+    info->kernel_version[sizeof(info->kernel_version) - 1] = '\0';
 
     if (gethostname(info->hostname, sizeof(info->hostname)) != 0)
-        maip_copy_string(info->hostname, sizeof(info->hostname), "Unknown");
-    else
-        info->hostname[sizeof(info->hostname) - 1] = '\0';
+        strncpy(info->hostname, "Unknown", sizeof(info->hostname) - 1);
+    info->hostname[sizeof(info->hostname) - 1] = '\0';
 
     const char *user = getenv("USER");
-    maip_copy_string(info->username, sizeof(info->username), user ? user : "Unknown");
-    maip_copy_string(info->domain_name, sizeof(info->domain_name), "Unknown");
-    maip_copy_string(info->machine_type, sizeof(info->machine_type), sysinfo.machine);
-    maip_copy_string(info->platform, sizeof(info->platform), "macOS");
+    if (user)
+        strncpy(info->username, user, sizeof(info->username) - 1);
+    else
+        strncpy(info->username, "Unknown", sizeof(info->username) - 1);
+    info->username[sizeof(info->username) - 1] = '\0';
+
+    strncpy(info->domain_name, "Unknown", sizeof(info->domain_name) - 1);
+    info->domain_name[sizeof(info->domain_name) - 1] = '\0';
+
+    strncpy(info->machine_type, sysinfo.machine, sizeof(info->machine_type) - 1);
+    info->machine_type[sizeof(info->machine_type) - 1] = '\0';
+
+    strncpy(info->platform, "macOS", sizeof(info->platform) - 1);
+    info->platform[sizeof(info->platform) - 1] = '\0';
 
 #else
     struct utsname sysinfo;
     if (uname(&sysinfo) != 0)
         return -1;
-    maip_copy_string(info->os_name, sizeof(info->os_name), sysinfo.sysname);
-    maip_copy_string(info->os_version, sizeof(info->os_version), sysinfo.version);
-    maip_copy_string(info->kernel_version, sizeof(info->kernel_version), sysinfo.release);
+    strncpy(info->os_name, sysinfo.sysname, sizeof(info->os_name) - 1);
+    info->os_name[sizeof(info->os_name) - 1] = '\0';
+    strncpy(info->os_version, sysinfo.version, sizeof(info->os_version) - 1);
+    info->os_version[sizeof(info->os_version) - 1] = '\0';
+    strncpy(info->kernel_version, sysinfo.release, sizeof(info->kernel_version) - 1);
+    info->kernel_version[sizeof(info->kernel_version) - 1] = '\0';
 
     if (gethostname(info->hostname, sizeof(info->hostname)) != 0)
-        maip_copy_string(info->hostname, sizeof(info->hostname), "Unknown");
-    else
-        info->hostname[sizeof(info->hostname) - 1] = '\0';
+        strncpy(info->hostname, "Unknown", sizeof(info->hostname) - 1);
+    info->hostname[sizeof(info->hostname) - 1] = '\0';
 
     const char *user = getenv("USER");
-    maip_copy_string(info->username, sizeof(info->username), user ? user : "Unknown");
+    if (user)
+        strncpy(info->username, user, sizeof(info->username) - 1);
+    else
+        strncpy(info->username, "Unknown", sizeof(info->username) - 1);
+    info->username[sizeof(info->username) - 1] = '\0';
 
     const char *domain = getenv("DOMAINNAME");
-    maip_copy_string(info->domain_name, sizeof(info->domain_name), domain ? domain : "Unknown");
-    maip_copy_string(info->machine_type, sizeof(info->machine_type), sysinfo.machine);
-
-    if (strcmp(sysinfo.sysname, "Linux") == 0)
-        maip_get_linux_platform(info->platform, sizeof(info->platform));
+    if (domain)
+        strncpy(info->domain_name, domain, sizeof(info->domain_name) - 1);
     else
-        maip_copy_string(info->platform, sizeof(info->platform), sysinfo.sysname);
+        strncpy(info->domain_name, "Unknown", sizeof(info->domain_name) - 1);
+    info->domain_name[sizeof(info->domain_name) - 1] = '\0';
+
+    strncpy(info->machine_type, sysinfo.machine, sizeof(info->machine_type) - 1);
+    info->machine_type[sizeof(info->machine_type) - 1] = '\0';
+
+    strncpy(info->platform, sysinfo.sysname, sizeof(info->platform) - 1);
+    info->platform[sizeof(info->platform) - 1] = '\0';
+#if defined(__ANDROID__)
+    snprintf(info->platform, sizeof(info->platform), "Android");
+#elif defined(__linux__)
+    FILE *os_release = fopen("/etc/os-release", "r");
+    if (os_release)
+    {
+        char line[512];
+        while (fgets(line, sizeof(line), os_release))
+        {
+            if (strncmp(line, "PRETTY_NAME=", sizeof("PRETTY_NAME=") - 1) == 0)
+            {
+                char *name = line + sizeof("PRETTY_NAME=") - 1;
+                name[strcspn(name, "\r\n")] = '\0';
+                size_t length = strlen(name);
+                if (length >= 2 &&
+                    ((name[0] == '"' && name[length - 1] == '"') ||
+                     (name[0] == '\'' && name[length - 1] == '\'')))
+                {
+                    name[length - 1] = '\0';
+                    ++name;
+                }
+                if (*name)
+                    snprintf(info->platform, sizeof(info->platform), "%s", name);
+                break;
+            }
+        }
+        fclose(os_release);
+    }
+#endif
+
 #endif
     return 0;
 }
