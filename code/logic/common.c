@@ -1069,7 +1069,10 @@ int maip_sys_hostinfo_get_system(maip_sys_hostinfo_system_t *info)
                     ++name;
                 }
                 if (*name)
-                    snprintf(info->platform, sizeof(info->platform), "%s", name);
+                {
+                    strncpy(info->platform, name, sizeof(info->platform) - 1);
+                    info->platform[sizeof(info->platform) - 1] = '\0';
+                }
                 break;
             }
         }
