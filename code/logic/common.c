@@ -958,7 +958,30 @@ static void maip_copy_string(char *dst, size_t dst_size, const char *src)
     if (!src)
         src = "Unknown";
 
-    snprintf(dst, dst_size, "%s", src);
+    size_t i = 0;
+    while (i + 1 < dst_size && src[i])
+    {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void maip_append_string(char *dst, size_t dst_size, const char *src)
+{
+    if (!dst || dst_size == 0 || !src)
+        return;
+
+    size_t length = 0;
+    while (length < dst_size && dst[length])
+        length++;
+    if (length == dst_size)
+        return;
+
+    size_t i = 0;
+    while (length + 1 < dst_size && src[i])
+        dst[length++] = src[i++];
+    dst[length] = '\0';
 }
 
 #if !defined(_WIN32) && !defined(__APPLE__)
@@ -1008,11 +1031,19 @@ static void maip_get_linux_platform(char *platform, size_t platform_size)
     if (pretty_name[0])
         maip_copy_string(platform, platform_size, pretty_name);
     else if (name[0] && version_id[0])
-        snprintf(platform, platform_size, "%s %s", name, version_id);
+    {
+        maip_copy_string(platform, platform_size, name);
+        maip_append_string(platform, platform_size, " ");
+        maip_append_string(platform, platform_size, version_id);
+    }
     else if (name[0])
         maip_copy_string(platform, platform_size, name);
     else if (distro_id[0] && version_id[0])
-        snprintf(platform, platform_size, "%s %s", distro_id, version_id);
+    {
+        maip_copy_string(platform, platform_size, distro_id);
+        maip_append_string(platform, platform_size, " ");
+        maip_append_string(platform, platform_size, version_id);
+    }
     else if (distro_id[0])
         maip_copy_string(platform, platform_size, distro_id);
     else
