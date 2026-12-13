@@ -961,6 +961,7 @@ static void maip_copy_string(char *dst, size_t dst_size, const char *src)
     snprintf(dst, dst_size, "%s", src);
 }
 
+#if !defined(_WIN32) && !defined(__APPLE__)
 static void maip_get_linux_platform(char *platform, size_t platform_size)
 {
     FILE *fp = fopen("/etc/os-release", "r");
@@ -1017,6 +1018,7 @@ static void maip_get_linux_platform(char *platform, size_t platform_size)
     else
         maip_copy_string(platform, platform_size, "Linux");
 }
+#endif
 
 int maip_sys_hostinfo_get_system(maip_sys_hostinfo_system_t *info)
 {
